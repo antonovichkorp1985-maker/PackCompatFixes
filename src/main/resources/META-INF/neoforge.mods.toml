@@ -1,0 +1,29 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="MIT"
+
+[[mods]]
+modId="packcompatfixes"
+version="1.0.0"
+displayName="Pack Compat Fixes (Burnt+TFC, TACZ, Freecam)"
+description='''
+Lightweight compatibility bridge for NeoForge 1.21.1 modpacks:
+1) Preserves TACZ GunId/attachments across world rejoin.
+2) Restores Freecam 3D flight when Sable/FirstPerson intercepts LocalPlayer.
+3) Stabilizes fire ignition & spread between Burnt and TerraFirmaCraft.
+'''
+authors="ChemistryCat"
+
+[[dependencies.packcompatfixes]]
+modId="neoforge"
+type="required"
+versionRange="[21.1.251,)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.packcompatfixes]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1,1.21.2)"
+ordering="NONE"
+side="BOTH"
