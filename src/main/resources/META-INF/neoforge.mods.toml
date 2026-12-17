@@ -4,7 +4,7 @@ license="MIT"
 
 [[mods]]
 modId="packcompatfixes"
-version="1.0.0"
+version="1.0.1"
 displayName="Pack Compat Fixes (Burnt+TFC, TACZ, Freecam)"
 logoFile="packcompatfixes_icon.png"
 description='''

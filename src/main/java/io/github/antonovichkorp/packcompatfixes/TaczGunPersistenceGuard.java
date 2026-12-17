@@ -54,7 +54,7 @@ public final class TaczGunPersistenceGuard {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         Integer pending = PENDING_RESTORE_TICKS.get(player.getUUID());
         if (pending != null) {
-            if (pending == 40 || pending == 20 || pending == 1) {
+            if (pending == 59 || pending == 35 || pending == 10) {
                 restoreGuns(player);
             }
             if (pending <= 1) {
@@ -64,7 +64,8 @@ public final class TaczGunPersistenceGuard {
             }
             return;
         }
-        if (player.tickCount % 40 == 0) {
+        // Snapshot every 20 ticks (1s) so latest ammo count & barrel state are always up to date
+        if (player.tickCount % 20 == 0) {
             snapshotGuns(player);
         }
     }
@@ -108,7 +109,12 @@ public final class TaczGunPersistenceGuard {
             if (gunId.isEmpty() || gunId.equals("tacz:empty")) {
                 CompoundTag saved = data.get(uuid, slot);
                 if (saved != null && !saved.getString("GunId").isEmpty()) {
-                    stack.set(DataComponents.CUSTOM_DATA, CustomData.of(saved.copy()));
+                    CompoundTag restored = saved.copy();
+                    // Ensure chambered round flag matches remaining ammo so the gun never jams on restore
+                    if (restored.getInt("GunCurrentAmmoCount") > 0) {
+                        restored.putBoolean("HasBulletInBarrel", true);
+                    }
+                    stack.set(DataComponents.CUSTOM_DATA, CustomData.of(restored));
                     inv.setChanged();
                     changed = true;
                 }
@@ -116,6 +122,7 @@ public final class TaczGunPersistenceGuard {
         }
         if (changed) {
             player.inventoryMenu.broadcastChanges();
+            player.inventoryMenu.sendAllDataToRemote();
         }
     }
 
