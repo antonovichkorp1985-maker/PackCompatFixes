@@ -37,6 +37,7 @@ public final class FreecamSableCompat {
 
     private static boolean wasEnabled = false;
     private static int activeTicks = 0;
+    private static int renderFrames = 0;
     private static double prevX = Double.NaN;
     private static double prevY = Double.NaN;
     private static double prevZ = Double.NaN;
@@ -155,6 +156,17 @@ public final class FreecamSableCompat {
                 cameraSetPositionMethod.invoke(camera, ix, iy, iz);
             } else if (cameraPositionField != null) {
                 cameraPositionField.set(camera, new Vec3(ix, iy, iz));
+            }
+            event.setYaw(cam.getYRot());
+            event.setPitch(cam.getXRot());
+            renderFrames++;
+            if (renderFrames % 120 == 1) {
+                Vec3 after = camera.getPosition();
+                LOGGER.info("Freecam render diag: applied=({},{},{}) cameraAfter=({},{},{}) yaw={} pitch={} camEnt={}",
+                    String.format("%.1f", ix), String.format("%.1f", iy), String.format("%.1f", iz),
+                    String.format("%.1f", after.x), String.format("%.1f", after.y), String.format("%.1f", after.z),
+                    String.format("%.1f", cam.getYRot()), String.format("%.1f", cam.getXRot()),
+                    camera.getEntity() != null ? camera.getEntity().getClass().getSimpleName() : "null");
             }
         } catch (Throwable t) {
             if (activeTicks % 60 == 0) {
