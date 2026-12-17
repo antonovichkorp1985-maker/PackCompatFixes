@@ -15,26 +15,28 @@ import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.ViewportEvent;
+import org.lwjgl.glfw.GLFW;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
 /**
  * Client-side compatibility bridge between Freecam 1.3.0 and Sable / FirstPerson / Create: Aeronautics.
- *
- * When another mod blocks FreeCamera's LocalPlayer movement or snaps Camera back to mc.player:
- *  1) Reads raw GLFW key states (WASD + Space/Shift + Sprint) so consumed KeyMappings never freeze flight.
- *  2) Drives smooth 3D displacement directly onto FreeCamera and updates xo/yo/zo for clean interpolation.
- *  3) In ViewportEvent.ComputeCameraAngles (LOWEST priority), ensures the rendered Camera actually
- *     sits at FreeCamera's interpolated eye position even if another mixin snapped it back to mc.player.
  */
 @EventBusSubscriber(modid = PackCompatFixesMod.MOD_ID, value = Dist.CLIENT)
 public final class FreecamSableCompat {
+    private static final Logger LOGGER = LoggerFactory.getLogger("PackCompatFixes");
+
     private static volatile boolean resolved = false;
     private static Method isEnabledMethod = null;
     private static Method getFreeCameraMethod = null;
     private static Method cameraSetPositionMethod = null;
+    private static Field cameraPositionField = null;
 
     private static boolean wasEnabled = false;
+    private static int activeTicks = 0;
     private static double prevX = Double.NaN;
     private static double prevY = Double.NaN;
     private static double prevZ = Double.NaN;
@@ -70,11 +72,14 @@ public final class FreecamSableCompat {
 
             if (!wasEnabled) {
                 wasEnabled = true;
+                activeTicks = 0;
                 prevX = curX = cam.getX();
                 prevY = curY = cam.getY();
                 prevZ = curZ = cam.getZ();
-                org.slf4j.LoggerFactory.getLogger("PackCompatFixes").info("Freecam enabled — PackCompatFixes 3D flight assist active.");
+                LOGGER.info("Freecam enabled (v1.0.6) — cam={} setPosMethod={} posField={}",
+                    cam.getClass().getSimpleName(), cameraSetPositionMethod != null, cameraPositionField != null);
             }
+            activeTicks++;
 
             if (mc.getCameraEntity() != cam) {
                 mc.setCameraEntity(cam);
@@ -86,8 +91,6 @@ public final class FreecamSableCompat {
                 lp.getAbilities().flying = true;
             }
 
-            // Always advance our own independent flight coordinates from raw GLFW keys so that
-            // even if Sable/FirstPerson resets FreeCamera back to mc.player every tick, we never snap back!
             prevX = curX;
             prevY = curY;
             prevZ = curZ;
@@ -95,12 +98,15 @@ public final class FreecamSableCompat {
             if (mc.screen == null) {
                 long window = mc.getWindow().getWindow();
                 Options opt = mc.options;
-                double forward = (isPressed(window, opt.keyUp) ? 1.0 : 0.0) - (isPressed(window, opt.keyDown) ? 1.0 : 0.0);
-                double strafe = (isPressed(window, opt.keyLeft) ? 1.0 : 0.0) - (isPressed(window, opt.keyRight) ? 1.0 : 0.0);
-                double vertical = (isPressed(window, opt.keyJump) ? 1.0 : 0.0) - (isPressed(window, opt.keyShift) ? 1.0 : 0.0);
+                double forward = (isPressed(window, opt.keyUp, GLFW.GLFW_KEY_W) ? 1.0 : 0.0)
+                    - (isPressed(window, opt.keyDown, GLFW.GLFW_KEY_S) ? 1.0 : 0.0);
+                double strafe = (isPressed(window, opt.keyLeft, GLFW.GLFW_KEY_A) ? 1.0 : 0.0)
+                    - (isPressed(window, opt.keyRight, GLFW.GLFW_KEY_D) ? 1.0 : 0.0);
+                double vertical = (isPressed(window, opt.keyJump, GLFW.GLFW_KEY_SPACE) ? 1.0 : 0.0)
+                    - (isPressed(window, opt.keyShift, GLFW.GLFW_KEY_LEFT_SHIFT) ? 1.0 : 0.0);
 
                 if (forward != 0.0 || strafe != 0.0 || vertical != 0.0) {
-                    double speed = isPressed(window, opt.keySprint) ? 1.15 : 0.50;
+                    double speed = isPressed(window, opt.keySprint, GLFW.GLFW_KEY_LEFT_CONTROL) ? 1.15 : 0.50;
                     double yawRad = Math.toRadians(cam.getYRot());
                     double sin = Math.sin(yawRad);
                     double cos = Math.cos(yawRad);
@@ -111,18 +117,32 @@ public final class FreecamSableCompat {
                 }
             }
 
-            // Unconditionally push our coordinates onto FreeCamera every tick
             cam.xo = prevX;
             cam.yo = prevY;
             cam.zo = prevZ;
+            cam.xOld = prevX;
+            cam.yOld = prevY;
+            cam.zOld = prevZ;
             cam.setDeltaMovement(Vec3.ZERO);
+            cam.setPosRaw(curX, curY, curZ);
             cam.setPos(curX, curY, curZ);
-        } catch (Throwable ignored) {}
+
+            if (activeTicks % 40 == 0) {
+                LOGGER.info("Freecam diag: target=({},{},{}) entity=({},{},{}) cameraEntity={}",
+                    String.format("%.1f", curX), String.format("%.1f", curY), String.format("%.1f", curZ),
+                    String.format("%.1f", cam.getX()), String.format("%.1f", cam.getY()), String.format("%.1f", cam.getZ()),
+                    mc.getCameraEntity() != null ? mc.getCameraEntity().getClass().getSimpleName() : "null");
+            }
+        } catch (Throwable t) {
+            if (activeTicks % 60 == 0) {
+                LOGGER.warn("FreecamSableCompat tick error", t);
+            }
+        }
     }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onComputeCameraAngles(ViewportEvent.ComputeCameraAngles event) {
-        if (!wasEnabled || Double.isNaN(curX) || cameraSetPositionMethod == null) return;
+        if (!wasEnabled || Double.isNaN(curX)) return;
         try {
             Object camObj = getFreeCameraMethod != null ? getFreeCameraMethod.invoke(null) : null;
             if (!(camObj instanceof Entity cam)) return;
@@ -131,24 +151,30 @@ public final class FreecamSableCompat {
             double iy = prevY + (curY - prevY) * pt + cam.getEyeHeight();
             double iz = prevZ + (curZ - prevZ) * pt;
             Camera camera = event.getCamera();
-            Vec3 cPos = camera.getPosition();
-            if (cPos.distanceToSqr(ix, iy, iz) > 0.01) {
+            if (cameraSetPositionMethod != null) {
                 cameraSetPositionMethod.invoke(camera, ix, iy, iz);
+            } else if (cameraPositionField != null) {
+                cameraPositionField.set(camera, new Vec3(ix, iy, iz));
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable t) {
+            if (activeTicks % 60 == 0) {
+                LOGGER.warn("FreecamSableCompat camera override error", t);
+            }
+        }
     }
 
-    private static boolean isPressed(long window, KeyMapping mapping) {
+    private static boolean isPressed(long window, KeyMapping mapping, int fallbackGlfwKey) {
         if (mapping.isDown()) return true;
         InputConstants.Key key = mapping.getKey();
         if (key.getType() == InputConstants.Type.KEYSYM && key.getValue() != InputConstants.UNKNOWN.getValue()) {
-            return InputConstants.isKeyDown(window, key.getValue());
+            if (InputConstants.isKeyDown(window, key.getValue())) return true;
         }
-        return false;
+        return InputConstants.isKeyDown(window, fallbackGlfwKey);
     }
 
     private static void reset() {
         wasEnabled = false;
+        activeTicks = 0;
         prevX = prevY = prevZ = Double.NaN;
         curX = curY = curZ = Double.NaN;
     }
@@ -161,11 +187,22 @@ public final class FreecamSableCompat {
                 Class<?> cls = Class.forName("net.xolt.freecam.Freecam");
                 isEnabledMethod = cls.getMethod("isEnabled");
                 getFreeCameraMethod = cls.getMethod("getFreeCamera");
+            } catch (Throwable t) {
+                LOGGER.warn("Could not resolve Freecam class", t);
+                isEnabledMethod = null;
+                getFreeCameraMethod = null;
+            }
+            try {
                 cameraSetPositionMethod = Camera.class.getDeclaredMethod("setPosition", double.class, double.class, double.class);
                 cameraSetPositionMethod.setAccessible(true);
             } catch (Throwable ignored) {
-                isEnabledMethod = null;
-                getFreeCameraMethod = null;
+                cameraSetPositionMethod = null;
+            }
+            try {
+                cameraPositionField = Camera.class.getDeclaredField("position");
+                cameraPositionField.setAccessible(true);
+            } catch (Throwable ignored) {
+                cameraPositionField = null;
             }
             resolved = true;
         }
