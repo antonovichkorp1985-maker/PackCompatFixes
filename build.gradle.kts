@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "io.github.antonovichkorp1985maker.packcompatfixes"
-version = "1.0.3"
+version = "1.0.4"
 
 base {
     archivesName.set("packcompatfixes")
