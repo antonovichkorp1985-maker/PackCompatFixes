@@ -86,47 +86,37 @@ public final class FreecamSableCompat {
                 lp.getAbilities().flying = true;
             }
 
-            // If FreeCamera moved naturally on its own, track its real position
-            double ex = cam.getX();
-            double ey = cam.getY();
-            double ez = cam.getZ();
-            double naturalDistSq = (ex - curX) * (ex - curX) + (ey - curY) * (ey - curY) + (ez - curZ) * (ez - curZ);
-
+            // Always advance our own independent flight coordinates from raw GLFW keys so that
+            // even if Sable/FirstPerson resets FreeCamera back to mc.player every tick, we never snap back!
             prevX = curX;
             prevY = curY;
             prevZ = curZ;
 
-            if (naturalDistSq > 0.0025) {
-                curX = ex;
-                curY = ey;
-                curZ = ez;
-                return;
+            if (mc.screen == null) {
+                long window = mc.getWindow().getWindow();
+                Options opt = mc.options;
+                double forward = (isPressed(window, opt.keyUp) ? 1.0 : 0.0) - (isPressed(window, opt.keyDown) ? 1.0 : 0.0);
+                double strafe = (isPressed(window, opt.keyLeft) ? 1.0 : 0.0) - (isPressed(window, opt.keyRight) ? 1.0 : 0.0);
+                double vertical = (isPressed(window, opt.keyJump) ? 1.0 : 0.0) - (isPressed(window, opt.keyShift) ? 1.0 : 0.0);
+
+                if (forward != 0.0 || strafe != 0.0 || vertical != 0.0) {
+                    double speed = isPressed(window, opt.keySprint) ? 1.15 : 0.50;
+                    double yawRad = Math.toRadians(cam.getYRot());
+                    double sin = Math.sin(yawRad);
+                    double cos = Math.cos(yawRad);
+
+                    curX += (-sin * forward + cos * strafe) * speed;
+                    curZ += (cos * forward + sin * strafe) * speed;
+                    curY += vertical * speed;
+                }
             }
 
-            if (mc.screen != null) return;
-
-            long window = mc.getWindow().getWindow();
-            Options opt = mc.options;
-            double forward = (isPressed(window, opt.keyUp) ? 1.0 : 0.0) - (isPressed(window, opt.keyDown) ? 1.0 : 0.0);
-            double strafe = (isPressed(window, opt.keyLeft) ? 1.0 : 0.0) - (isPressed(window, opt.keyRight) ? 1.0 : 0.0);
-            double vertical = (isPressed(window, opt.keyJump) ? 1.0 : 0.0) - (isPressed(window, opt.keyShift) ? 1.0 : 0.0);
-
-            if (forward != 0.0 || strafe != 0.0 || vertical != 0.0) {
-                double speed = isPressed(window, opt.keySprint) ? 1.15 : 0.50;
-                double yawRad = Math.toRadians(cam.getYRot());
-                double sin = Math.sin(yawRad);
-                double cos = Math.cos(yawRad);
-
-                curX += (-sin * forward + cos * strafe) * speed;
-                curZ += (cos * forward + sin * strafe) * speed;
-                curY += vertical * speed;
-
-                cam.xo = prevX;
-                cam.yo = prevY;
-                cam.zo = prevZ;
-                cam.setDeltaMovement(Vec3.ZERO);
-                cam.setPos(curX, curY, curZ);
-            }
+            // Unconditionally push our coordinates onto FreeCamera every tick
+            cam.xo = prevX;
+            cam.yo = prevY;
+            cam.zo = prevZ;
+            cam.setDeltaMovement(Vec3.ZERO);
+            cam.setPos(curX, curY, curZ);
         } catch (Throwable ignored) {}
     }
 
