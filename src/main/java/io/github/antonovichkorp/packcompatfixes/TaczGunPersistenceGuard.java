@@ -10,63 +10,57 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.level.saveddata.SavedData;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
-import net.neoforged.neoforge.event.tick.PlayerTickEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 
 import java.util.HashMap;
 import java.util.Map;
-import java.util.UUID;
 
 /**
  * Fixes TACZ 1.21.1 bug where `tacz:modern_kinetic_gun` loses its `minecraft:custom_data`
  * (`GunId` -> `tacz:empty`) upon leaving and rejoining a world.
  *
- * Continuously snapshots valid TACZ gun `CustomData` per (player, slot) into world SavedData
- * and automatically restores any gun whose `GunId` was wiped during login/sync.
+ * Strictly zero-touch during normal gameplay:
+ *  - Snapshots valid gun `CustomData` ONLY on logout (HIGHEST priority), player save (Pause/autosave),
+ *    and server shutdown.
+ *  - Restores ONCE on login if and only if a gun's `GunId` was wiped to empty/`tacz:empty`,
+ *    copying the saved NBT verbatim without altering ammo/barrel flags or spamming inventory resyncs.
  */
 @EventBusSubscriber(modid = PackCompatFixesMod.MOD_ID)
 public final class TaczGunPersistenceGuard {
     private static final ResourceLocation TACZ_GUN_ID = ResourceLocation.fromNamespaceAndPath("tacz", "modern_kinetic_gun");
     private static final String DATA_NAME = "packcompatfixes_tacz_gun_backup";
-    private static final Map<UUID, Integer> PENDING_RESTORE_TICKS = new HashMap<>();
 
     private TaczGunPersistenceGuard() {}
 
-    @SubscribeEvent
-    public static void onPlayerLogin(PlayerEvent.PlayerLoggedInEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer player)) return;
-        restoreGuns(player);
-        // Schedule a follow-up restore check for 60 ticks (3s) after login in case TACZ reloads after join
-        PENDING_RESTORE_TICKS.put(player.getUUID(), 60);
-    }
-
-    @SubscribeEvent
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void onPlayerLogout(PlayerEvent.PlayerLoggedOutEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer player)) return;
-        snapshotGuns(player);
-        PENDING_RESTORE_TICKS.remove(player.getUUID());
+        if (event.getEntity() instanceof ServerPlayer player) {
+            snapshotGuns(player);
+        }
     }
 
-    @SubscribeEvent
-    public static void onPlayerTick(PlayerTickEvent.Post event) {
-        if (!(event.getEntity() instanceof ServerPlayer player)) return;
-        Integer pending = PENDING_RESTORE_TICKS.get(player.getUUID());
-        if (pending != null) {
-            if (pending == 59 || pending == 35 || pending == 10) {
-                restoreGuns(player);
-            }
-            if (pending <= 1) {
-                PENDING_RESTORE_TICKS.remove(player.getUUID());
-            } else {
-                PENDING_RESTORE_TICKS.put(player.getUUID(), pending - 1);
-            }
-            return;
-        }
-        // Snapshot every 20 ticks (1s) so latest ammo count & barrel state are always up to date
-        if (player.tickCount % 20 == 0) {
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void onPlayerSave(PlayerEvent.SaveToFile event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
             snapshotGuns(player);
+        }
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void onServerStopping(ServerStoppingEvent event) {
+        for (ServerPlayer player : event.getServer().getPlayerList().getPlayers()) {
+            snapshotGuns(player);
+        }
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onPlayerLogin(PlayerEvent.PlayerLoggedInEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            restoreGunsOnce(player);
         }
     }
 
@@ -96,7 +90,7 @@ public final class TaczGunPersistenceGuard {
         }
     }
 
-    private static void restoreGuns(ServerPlayer player) {
+    private static void restoreGunsOnce(ServerPlayer player) {
         BackupData data = getData(player);
         String uuid = player.getUUID().toString();
         var inv = player.getInventory();
@@ -109,12 +103,7 @@ public final class TaczGunPersistenceGuard {
             if (gunId.isEmpty() || gunId.equals("tacz:empty")) {
                 CompoundTag saved = data.get(uuid, slot);
                 if (saved != null && !saved.getString("GunId").isEmpty()) {
-                    CompoundTag restored = saved.copy();
-                    // Ensure chambered round flag matches remaining ammo so the gun never jams on restore
-                    if (restored.getInt("GunCurrentAmmoCount") > 0) {
-                        restored.putBoolean("HasBulletInBarrel", true);
-                    }
-                    stack.set(DataComponents.CUSTOM_DATA, CustomData.of(restored));
+                    stack.set(DataComponents.CUSTOM_DATA, CustomData.of(saved.copy()));
                     inv.setChanged();
                     changed = true;
                 }
@@ -122,7 +111,6 @@ public final class TaczGunPersistenceGuard {
         }
         if (changed) {
             player.inventoryMenu.broadcastChanges();
-            player.inventoryMenu.sendAllDataToRemote();
         }
     }
 
