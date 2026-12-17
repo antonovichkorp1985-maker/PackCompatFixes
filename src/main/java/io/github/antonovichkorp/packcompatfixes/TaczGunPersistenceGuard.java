@@ -75,15 +75,14 @@ public final class TaczGunPersistenceGuard {
         var inv = player.getInventory();
         for (int slot = 0; slot < inv.getContainerSize(); slot++) {
             ItemStack stack = inv.getItem(slot);
-            if (!isTaczGun(stack)) {
+            if (!isTaczItem(stack)) {
                 data.remove(uuid, slot);
                 continue;
             }
             CustomData cd = stack.get(DataComponents.CUSTOM_DATA);
             if (cd != null) {
                 CompoundTag tag = cd.copyTag();
-                String gunId = tag.getString("GunId");
-                if (!gunId.isEmpty() && !gunId.equals("tacz:empty")) {
+                if (hasValidTaczData(tag)) {
                     data.put(uuid, slot, tag);
                 }
             }
@@ -97,12 +96,12 @@ public final class TaczGunPersistenceGuard {
         boolean changed = false;
         for (int slot = 0; slot < inv.getContainerSize(); slot++) {
             ItemStack stack = inv.getItem(slot);
-            if (!isTaczGun(stack)) continue;
+            if (!isTaczItem(stack)) continue;
             CustomData cd = stack.get(DataComponents.CUSTOM_DATA);
-            String gunId = cd != null ? cd.copyTag().getString("GunId") : "";
-            if (gunId.isEmpty() || gunId.equals("tacz:empty")) {
+            CompoundTag cur = cd != null ? cd.copyTag() : null;
+            if (cur == null || !hasValidTaczData(cur)) {
                 CompoundTag saved = data.get(uuid, slot);
-                if (saved != null && !saved.getString("GunId").isEmpty()) {
+                if (saved != null && hasValidTaczData(saved)) {
                     stack.set(DataComponents.CUSTOM_DATA, CustomData.of(saved.copy()));
                     inv.setChanged();
                     changed = true;
@@ -114,9 +113,21 @@ public final class TaczGunPersistenceGuard {
         }
     }
 
-    private static boolean isTaczGun(ItemStack stack) {
+    private static boolean isTaczItem(ItemStack stack) {
         if (stack.isEmpty()) return false;
-        return TACZ_GUN_ID.equals(BuiltInRegistries.ITEM.getKey(stack.getItem()));
+        ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        return id != null && "tacz".equals(id.getNamespace());
+    }
+
+    private static boolean hasValidTaczData(CompoundTag tag) {
+        if (tag == null || tag.isEmpty()) return false;
+        for (String key : new String[]{"GunId", "AttachmentId", "AmmoId", "BlockId"}) {
+            if (tag.contains(key)) {
+                String v = tag.getString(key);
+                if (!v.isEmpty() && !v.equals("tacz:empty")) return true;
+            }
+        }
+        return false;
     }
 
     public static final class BackupData extends SavedData {
