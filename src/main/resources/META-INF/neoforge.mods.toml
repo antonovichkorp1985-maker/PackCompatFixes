@@ -6,6 +6,7 @@ license="MIT"
 modId="packcompatfixes"
 version="1.0.0"
 displayName="Pack Compat Fixes (Burnt+TFC, TACZ, Freecam)"
+logoFile="packcompatfixes_icon.png"
 description='''
 Lightweight compatibility bridge for NeoForge 1.21.1 modpacks:
 1) Preserves TACZ GunId/attachments across world rejoin.
