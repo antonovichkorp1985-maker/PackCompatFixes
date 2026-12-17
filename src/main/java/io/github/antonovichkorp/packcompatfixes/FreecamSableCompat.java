@@ -34,6 +34,7 @@ public final class FreecamSableCompat {
     private static Method getFreeCameraMethod = null;
     private static Method cameraSetPositionMethod = null;
     private static Field cameraPositionField = null;
+    private static Field cameraEntityField = null;
 
     private static boolean wasEnabled = false;
     private static int activeTicks = 0;
@@ -152,6 +153,9 @@ public final class FreecamSableCompat {
             double iy = prevY + (curY - prevY) * pt + cam.getEyeHeight();
             double iz = prevZ + (curZ - prevZ) * pt;
             Camera camera = event.getCamera();
+            if (cameraEntityField != null && camera.getEntity() != cam) {
+                cameraEntityField.set(camera, cam);
+            }
             if (cameraSetPositionMethod != null) {
                 cameraSetPositionMethod.invoke(camera, ix, iy, iz);
             } else if (cameraPositionField != null) {
@@ -215,6 +219,12 @@ public final class FreecamSableCompat {
                 cameraPositionField.setAccessible(true);
             } catch (Throwable ignored) {
                 cameraPositionField = null;
+            }
+            try {
+                cameraEntityField = Camera.class.getDeclaredField("entity");
+                cameraEntityField.setAccessible(true);
+            } catch (Throwable ignored) {
+                cameraEntityField = null;
             }
             resolved = true;
         }
